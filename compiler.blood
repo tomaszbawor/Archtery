@@ -1,0 +1,135 @@
+namespace archtery
+
+// The JSON wire types deliberately contain only the fields used by the rules.
+@derive(std.Json)
+priv struct Declaration {
+    name: str
+    file: str
+    kind: str
+    sig: str
+}
+
+@derive(std.Json)
+priv struct Caller {
+    name: str
+    file: str
+    line: u64
+}
+
+@derive(std.Json)
+priv struct References {
+    target: str
+    callers: Vec<Caller>
+}
+
+@derive(std.Json)
+priv struct Member {
+    name: str
+    ty: Option<str> = .None
+}
+
+@derive(std.Json)
+priv struct Docs {
+    name: str
+    text: str
+    member_docs: Vec<Member>
+}
+
+@derive(std.Json)
+priv struct Batch<T> {
+    ok: bool
+    items: Vec<T>
+}
+
+priv fn query<T: std.Json>(move args: Vec<str>) -> T needs { std.sys.Process } fails { Error } {
+    let cmd = std.sys.command("blood")
+    cmd.args = move args
+    let output = std.sys.Process.run_status(cmd) catch {
+        std.sys.IoError { .. } => fail Error { message: "Cannot run blood. Check that the compiler is on PATH." }
+    }
+    if output.status != .Code(0) {
+        fail Error { message: "blood ${cmd.args[1]} failed\n${output.stderr}${output.stdout}" }
+    }
+    std.json.decode<T>(output.stdout) catch {
+        std.json.Bad { at, expected, .. } => fail Error {
+            message: "Unexpected JSON from blood ${cmd.args[1]} at byte $at (expected $expected)"
+        }
+    }
+}
+
+priv fn load_declarations(scope: str) -> Vec<Declaration> needs { std.sys.Process } fails { Error } {
+    let all: Vec<Declaration> = query(["--json", "map", "--all", "--in", scope.clone()])?
+    let result: Vec<Declaration> = []
+    for d in all {
+        let file = std.path.file_name(d.file) ?? ""
+        if d.kind == "test" || file == "tests.blood" || file.ends_with("_tests.blood") || file.ends_with("_spec.blood") {
+            continue
+        }
+        result.push(d.clone())
+    }
+    result
+}
+
+// "show" returns a bare object for one symbol and an envelope for multiple symbols.
+// Limit each argument list and reject partial answers.
+priv fn show_many<T: std.Json>(flags: Vec<str>, names: Vec<str>) -> Vec<T>
+    needs { std.sys.Process } fails { Error } {
+    let result: Vec<T> = []
+    let start: u64 = 0
+    while start < names.len() {
+        let end = std.num.min(start + 64, names.len())
+        let args = flags.clone()
+        for i in start..end { args.push(names[i].clone()) }
+        if end == start + 1 {
+            let item: T = query(move args)?
+            result.push(move item)
+        } else {
+            let batch: Batch<T> = query(move args)?
+            if !batch.ok || batch.items.len() != end - start {
+                fail Error { message: "Incomplete response from blood show for ${names[start]}" }
+            }
+            result.append_move(move batch.items)
+        }
+        start = end
+    }
+    result
+}
+
+// Blood also resolves unique suffixes. A shortened external name would silently
+// miss its rule when the returned edge uses the fully qualified name.
+priv fn require_exact(requested: str, actual: str) fails { Error } {
+    if requested != actual {
+        fail Error { message: "blood show resolved '$requested' to '$actual'. Use the full symbol name." }
+    }
+}
+
+priv fn load_callers(names: Vec<str>) -> Vec<References> needs { std.sys.Process } fails { Error } {
+    let groups = show_many<References>(["--json", "show", "--callers", "--kind", "all"], names)?
+    for i in 0..names.len() { require_exact(names[i], groups[i].target)? }
+    groups
+}
+
+// map omits fields and operations. Read their types separately so prose in comments
+// cannot create a leak. Only the rendered member list marks private struct fields.
+priv fn public_members(docs: Docs) -> str {
+    let result = ""
+    let start = docs.text.rfind("\nMembers:\n") ?? docs.text.len()
+    let listing = docs.text[start..docs.text.len()]
+    for member in docs.member_docs {
+        let .Some(ty) = member.ty else { continue }
+        if ty.starts_with("priv ") || listing.contains("\n  priv ${member.name}:") { continue }
+        result.push("\n")
+        result.push(ty)
+    }
+    result
+}
+
+priv fn load_members(names: Vec<str>) -> Map<str, str> needs { std.sys.Process } fails { Error } {
+    let docs = show_many<Docs>(["--json", "show", "--docs"], names)?
+    let result: Map<str, str> = Map.new()
+    for i in 0..names.len() {
+        require_exact(names[i], docs[i].name)?
+        result.insert(names[i].clone(), public_members(docs[i]))
+    }
+    result
+}

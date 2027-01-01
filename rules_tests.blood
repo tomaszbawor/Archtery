@@ -1,0 +1,92 @@
+namespace archtery
+
+priv fn example() -> Architecture {
+    Architecture {
+        scope: "app"
+        layers: [
+            Layer { prefix: "app.data.sql", directory: "src/data/sql" }
+            Layer { prefix: "app.data", directory: "src/data", uses: ["app.data.sql"] }
+            Layer { prefix: "app", directory: "." }
+        ]
+    }
+}
+
+test "nested rules match complete segments and take priority over parent rules" {
+    let plan = example()
+    validate(plan)?
+    assert owner(plan, "app.data.sql.Row") == .Some(0)
+    assert owner(plan, "app.data.file.read") == .Some(1)
+    assert owner(plan, "app.database.save") == .Some(2)
+    assert owner(plan, "other.data.Row") == .None
+    assert in_place(plan, "src/data/sql", "src/data/sql/queries/find.blood")
+    assert in_place(plan, "src/data", "src/data/sqlite/read.blood")
+    assert in_place(plan, ".", "main.blood")
+    assert !in_place(plan, ".", "src/data/io.blood")
+    assert !in_place(plan, "src/data", "src/data/sql/row.blood")
+    assert !in_place(plan, "src/data", "src/database/read.blood")
+}
+
+test "bad rules fail before inspecting the project" {
+    let plan = example()
+    plan.layers[1].uses = ["app.dtaa"]
+    assert (try validate(plan)).is_err()
+    plan.layers[1].uses = []
+    plan.layers[1].exposes = ["app.dtaa"]
+    assert (try validate(plan)).is_err()
+    plan.layers[1].exposes = []
+    plan.layers[1].directory = "../data"
+    assert (try validate(plan)).is_err()
+    plan.layers[1].directory = "src/data"
+    plan.layers[1].prefix = "app"
+    assert (try validate(plan)).is_err()
+    plan.layers = []
+    assert (try validate(plan)).is_err()
+}
+
+test "an empty analysis fails every required layer" {
+    let report = evaluate(example(), [], Map.new(), [])
+    assert !report.ok()
+    assert report.checked == 0
+    assert report.violations.len() == 3
+    for v in report.violations { assert v.kind == .EmptyLayer }
+}
+
+test "an API exposes a whole type name, never a substring or a string literal" {
+    let name = "app.data.Row"
+    assert mentions("fn f(x: Vec<Option<app.data.Row>>) -> str", name)
+    assert mentions("pub fn f() -> app.data.Row", name)
+    assert !mentions("pub fn f() -> app.data.RowId", name)
+    assert !mentions("pub fn f() -> other.app.data.Row", name)
+    assert !mentions("pub fn f(label: str = \"app.data.Row\")", name)
+    assert !mentions("pub fn f(label: str = \"quoted \\\"app.data.Row\\\"\")", name)
+}
+
+test "an allowed dependency stays private unless deliberately exposed" {
+    let plan = example()
+    let file = "src/data/read.blood"
+    let api = Declaration {
+        name: "app.data.read", file: file.clone(), kind: "fn"
+        sig: "pub fn app.data.read() -> app.data.sql.Row"
+    }
+    let references: Vec<References> = [
+        References {
+            target: "app.data.sql.Row"
+            callers: [Caller { name: api.name.clone(), file: file.clone(), line: 42 }]
+        }
+    ]
+    let declarations: Vec<Declaration> = [
+        api
+        Declaration {
+            name: "app.data.sql.Row", file: "src/data/sql/rows.blood", kind: "struct"
+            sig: "pub struct app.data.sql.Row"
+        }
+        Declaration { name: "app.main", file: "main.blood", kind: "fn", sig: "pub fn app.main()" }
+    ]
+    let report = evaluate(plan, declarations, Map.new(), references)
+    assert report.violations.len() == 1
+    assert report.violations[0].kind == .AbstractionLeak
+    assert report.violations[0].line == 42
+    plan.layers[1].uses = []
+    plan.layers[1].exposes = ["app.data.sql"]
+    assert evaluate(plan, declarations, Map.new(), references).ok()
+}

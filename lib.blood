@@ -1,0 +1,102 @@
+namespace archtery
+
+/// A prefix owns its nested namespaces. Paths are relative to the workspace root.
+/// "uses" permits implementation dependencies. "exposes" also permits public API use.
+pub struct Layer {
+    pub prefix: str
+    pub directory: str
+    pub uses: Vec<str> = []
+    pub exposes: Vec<str> = []
+}
+
+/// Scope is a package name or source directory accepted by blood map --in.
+/// External entries are additional, fully qualified symbols to monitor.
+pub struct Architecture {
+    pub scope: str
+    pub layers: Vec<Layer>
+    pub external: Vec<str> = []
+}
+
+@derive(Copy, Eq, Show, std.Name)
+pub enum Kind {
+    Unassigned
+    Misplaced
+    EmptyLayer
+    ForbiddenDependency
+    AbstractionLeak
+}
+
+@derive(Show)
+pub struct Violation {
+    pub kind: Kind
+    pub file: str = ""
+    /// Start of the referring declaration, or zero when map supplies no line.
+    pub line: u64 = 0
+    pub symbol: str = ""
+    pub target: str = ""
+    pub message: str
+}
+
+pub struct Report {
+    pub checked: u64
+    pub violations: Vec<Violation>
+}
+
+@derive(Show)
+pub struct Error {
+    pub message: str
+}
+
+pub fn Report.ok(report: Report) -> bool {
+    report.violations.is_empty()
+}
+
+pub fn Report.format(report: Report) -> str {
+    let items = if report.checked == 1 { "declaration" } else { "declarations" }
+    let issues = if report.violations.len() == 1 { "violation" } else { "violations" }
+    let result = "Archtery checked ${report.checked} $items and found ${report.violations.len()} $issues"
+    for v in report.violations {
+        result.push("\n")
+        if !v.file.is_empty() {
+            result.push(v.file)
+            if v.line != 0 { result.push(":${v.line}") }
+            result.push(" ")
+        }
+        result.push("[${std.Name.name(v.kind)}] ${v.symbol} ${v.message}")
+    }
+    result
+}
+
+/// Invalid rules and failed compiler queries are errors, never a successful report.
+pub fn Architecture.check(plan: Architecture) -> Report needs { std.sys.Process } fails { Error } {
+    validate(plan)?
+    let declarations = load_declarations(plan.scope)?
+    let targets = plan.external.clone()
+    let composites: Vec<str> = []
+    for d in declarations {
+        if plan.external.contains(d.name) {
+            fail Error { message: "External symbol '${d.name}' is already in scope ${plan.scope}" }
+        }
+        // A private declaration is callable from another namespace in the same file.
+        targets.push(d.name.clone())
+        if d.sig.starts_with("priv ") { continue }
+        match d.kind {
+            "struct" | "enum" | "service" | "trait" => composites.push(d.name.clone())
+            _ => {}
+        }
+    }
+    let members = load_members(composites)?
+    let references = load_callers(targets)?
+    evaluate(plan, declarations, members, references)
+}
+
+/// Fail one Blood test with all violations in this scope.
+pub fn Architecture.assert_valid(plan: Architecture) needs { std.sys.Process, std.r#test.Asserts } {
+    let report = plan.check() catch {
+        Error { message } => {
+            std.r#test.fail_msg(message)
+            return
+        }
+    }
+    if !report.ok() { std.r#test.fail_msg(report.format()) }
+}

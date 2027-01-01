@@ -1,0 +1,60 @@
+namespace fixture
+
+priv fn rules() -> archtery.Architecture {
+    archtery.Architecture {
+        scope: "fixture"
+        layers: [
+            archtery.Layer { prefix: "fixture.db", directory: "tests/fixture/db" }
+            archtery.Layer { prefix: "fixture.domain", directory: "tests/fixture/domain" }
+            archtery.Layer {
+                prefix: "fixture.api"
+                directory: "tests/fixture/api"
+                uses: ["fixture.db", "std.sys.Fs"]
+            }
+        ]
+        external: ["std.sys.Fs"]
+    }
+}
+
+priv fn has(report: archtery.Report, kind: archtery.Kind, symbol: str, target: str = "") -> bool {
+    for v in report.violations {
+        if v.kind == kind && v.symbol == symbol && v.target == target { return true }
+    }
+    false
+}
+
+test "reports misplaced declarations, forbidden calls and leaks through public contracts" {
+    provide { std.sys.SystemProcess } {
+        let report = rules().check()?
+        assert !report.ok()
+        assert has(report, .Misplaced, "fixture.api.misplaced")
+        assert has(report, .Unassigned, "fixture.database.unassigned")
+        assert has(report, .ForbiddenDependency, "fixture.domain.forbidden", "fixture.db.load")
+        assert has(report, .ForbiddenDependency, "fixture.domain.forbidden", "fixture.db.Row.key")
+        assert has(report, .ForbiddenDependency, "fixture.domain.forbidden", "fixture.api.misplaced")
+        for name in ["list", "save", "Page", "Status", "Search", "Export"] {
+            assert has(report, .AbstractionLeak, "fixture.api.$name", "fixture.db.Row")
+        }
+        assert has(report, .AbstractionLeak, "fixture.api.fetch", "fixture.db.Failure")
+        assert has(report, .AbstractionLeak, "fixture.api.fetch", "fixture.db.Store")
+        assert has(report, .AbstractionLeak, "fixture.api.file_access", "std.sys.Fs")
+        // No diagnostics for comments, private members, local types or tests.
+        assert report.violations.len() == 14
+        assert report.format().contains("tests/fixture/api/contracts.blood:3")
+    }
+}
+
+test "a compiler name resolved by suffix cannot silently bypass a rule" {
+    provide { std.sys.SystemProcess } {
+        let plan = archtery.Architecture {
+            scope: "tests/fixture/api"
+            layers: [archtery.Layer { prefix: "fixture.api", directory: "tests/fixture/api" }]
+            external: ["db.Store"]
+        }
+        let .Err(error) = try plan.check() else {
+            std.r#test.fail_msg("Expected the shortened name to be rejected")
+            return
+        }
+        assert error.message.contains("fixture.db.Store")
+    }
+}

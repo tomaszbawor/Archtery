@@ -1,0 +1,23 @@
+namespace shop
+
+priv fn architecture() -> archtery.Architecture {
+    archtery.Architecture {
+        scope: "shop"
+        layers: [
+            archtery.Layer { prefix: "shop.domain", directory: "examples/shop/domain" }
+            archtery.Layer { prefix: "shop.infra", directory: "examples/shop/infra" }
+            archtery.Layer {
+                prefix: "shop.application"
+                directory: "examples/shop/application"
+                uses: ["shop.infra"]
+                exposes: ["shop.domain"]
+            }
+        ]
+    }
+}
+
+test "application returns domain objects and hides database rows" {
+    provide { std.sys.SystemProcess } {
+        architecture().assert_valid()
+    }
+}

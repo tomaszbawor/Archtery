@@ -1,0 +1,6 @@
+namespace shop.domain
+
+@derive(Copy)
+pub struct Order {
+    pub id: u64
+}

@@ -1,0 +1,10 @@
+namespace shop.infra
+
+@derive(Copy)
+pub struct Row {
+    pub key: u64
+}
+
+pub fn load() -> Row {
+    Row { key: 42 }
+}

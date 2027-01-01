@@ -1,0 +1,18 @@
+namespace fixture.domain
+
+priv fn forbidden() -> u64 {
+    fixture.db.load().key() + fixture.api.misplaced().len()
+}
+
+pub fn calculate() -> u64 { forbidden() }
+
+// This test-only dependency must not be reported.
+test "test code can reach the database" {
+    assert fixture.db.load().id == 1
+}
+
+namespace fixture.api
+priv fn misplaced() -> str { "fixture.db.Row" }
+
+namespace fixture.database
+pub fn unassigned() -> u64 { 0 }

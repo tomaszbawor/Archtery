@@ -1,0 +1,51 @@
+namespace fixture.api
+
+pub fn list() -> Vec<fixture.db.Row> { [fixture.db.load()] }
+
+pub fn save(row: fixture.db.Row) -> u64 { row.key() }
+
+pub struct Page {
+    pub items: Vec<fixture.db.Row>
+}
+
+@derive(Copy)
+pub enum Status { Ready { row: fixture.db.Row }, Empty }
+
+pub service Search {
+    fn lookup() -> fixture.db.Row
+}
+
+pub trait Export {
+    fn export(x: Self) -> fixture.db.Row
+}
+
+pub fn fetch() -> u64 needs { fixture.db.Store } fails { fixture.db.Failure } {
+    let id = fixture.db.Store.get().id
+    if id == 0 { fail .Busy }
+    id
+}
+
+pub fn file_access() -> bool needs { std.sys.Fs } {
+    std.sys.Fs.exists("data") ?? false
+}
+
+// These reference the same type without exporting it.
+priv fn cached() -> fixture.db.Row { fixture.db.load() }
+
+/// fixture.db.Row is an implementation detail.
+@derive(Copy)
+pub struct Cache {
+    priv row: fixture.db.Row
+    /// Never expose fixture.db.Row to the caller.
+    pub age: u64
+}
+
+pub fn key() -> u64 {
+    let row: fixture.db.Row = cached()
+    row.key()
+}
+
+pub service Hidden {
+    priv fn read() -> fixture.db.Row
+    fn run()
+}

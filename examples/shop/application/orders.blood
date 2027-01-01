@@ -1,0 +1,6 @@
+namespace shop.application
+
+pub fn find_order() -> shop.domain.Order {
+    let row = shop.infra.load()
+    shop.domain.Order { id: row.key }
+}
