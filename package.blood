@@ -1,5 +1,5 @@
 Package {
     name: "archtery"
     version: "0.1.0"
-    caps: []
+    caps: [.Process]
 }

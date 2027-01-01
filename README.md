@@ -42,12 +42,12 @@ examples/shop/application/orders.blood:8 [abstraction_leak] shop.application.raw
 
 ## Install in your project
 
-Keep `blood` on `PATH` when running tests. Archtery invokes the compiler to inspect your project.
+Keep `blood` on `PATH` when running tests. Archtery needs the `.Process` capability to invoke the compiler and inspect your project. The command below grants it to the test dependency.
 
 From your application package directory, add Archtery as a test dependency.
 
 ```sh
-blood pkg add --test github:tomaszbawor/Archtery --name archtery --branch main
+blood pkg add --test github:tomaszbawor/Archtery --name archtery --branch main --caps Process
 ```
 
 Copy the test above into `architecture_tests.blood` in your package. Set `scope` to your package name and adjust the prefixes and directories to match your project. If your package restricts capabilities, include `.Process` in `test_caps` as in the [shop manifest](examples/shop/package.blood).
@@ -56,7 +56,7 @@ Run `blood test` from the workspace root. In CI, use `BLOOD_NO_VERDICT_CACHE=1 b
 
 ### Use a local checkout
 
-If your application lives in `app/`, clone this library into `vendor/archtery`. List both directories in `members` in the same `workspace.blood`. From `app/`, run `blood pkg add --test ../vendor/archtery`. You can also declare `test_deps: [Dep { name: "archtery" }]` in the application manifest.
+If your application lives in `app/`, clone this library into `vendor/archtery`. List both directories in `members` in the same `workspace.blood`. From `app/`, run `blood pkg add --test ../vendor/archtery --caps Process`. You can also declare `test_deps: [Dep { name: "archtery", caps: [.Process] }]` in the application manifest.
 
 ## Configure the rules
 
